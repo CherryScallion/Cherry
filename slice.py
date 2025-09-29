@@ -131,11 +131,15 @@ def slice_eeg_by_tr(eeg_path: str, tr: float) -> Generator[np.ndarray, None, Non
 		yield np.array(seg, copy=True)
 
 
-def slice_fmri_by_tr(nifti_path: str) -> Generator[np.ndarray, None, None]:
+def slice_fmri_by_tr(nifti_path: str, target_dims: tuple = (64, 64, 32)) -> Generator[np.ndarray, None, None]:
 	"""Yield 3D fMRI volumes (x, y, z) one at a time from a 4D NIfTI file.
 
 	Uses nibabel's dataobj indexing to avoid loading the entire 4D volume into
-	memory at once. Each yielded array is a standalone numpy array (copied).
+	memory at once. Each yielded array is resampled to target_dims using average pooling/interpolation.
+	
+	Args:
+		nifti_path: Path to 4D NIfTI file
+		target_dims: Target dimensions (x, y, z) for resampling
 	"""
 	logger.info(f'Loading fMRI (streaming): {nifti_path}')
 	img = nib.load(nifti_path)
@@ -144,10 +148,174 @@ def slice_fmri_by_tr(nifti_path: str) -> Generator[np.ndarray, None, None]:
 		raise ValueError(f'Expected 4D fMRI image, got shape {shape}')
 
 	n_vols = shape[3]
+	logger.info(f'Original fMRI shape: {shape[:3]}, target shape: {target_dims}')
+	
 	for i in range(n_vols):
 		# Index the dataobj to pull a single volume (x,y,z)
 		vol = np.asarray(img.dataobj[..., i])
-		yield vol
+		# Resample to target dimensions
+		resampled_vol = resample_fmri_volume(vol, target_dims)
+		yield resampled_vol
+
+
+def resample_fmri_volume(volume: np.ndarray, target_dims: tuple) -> np.ndarray:
+	"""Resample fMRI volume to target dimensions using average pooling/interpolation.
+	
+	Args:
+		volume: 3D fMRI volume (x, y, z)
+		target_dims: Target dimensions (x, y, z)
+		
+	Returns:
+		Resampled volume with target dimensions
+	"""
+	original_shape = volume.shape
+	target_shape = target_dims
+	
+	# If already correct size, return as is
+	if original_shape == target_shape:
+		return volume.astype(np.float32)
+	
+	# Use scipy.ndimage for resampling if available, otherwise use simple interpolation
+	try:
+		from scipy.ndimage import zoom
+		
+		# Calculate zoom factors for each dimension
+		zoom_factors = [target_shape[i] / original_shape[i] for i in range(3)]
+		
+		# Use order=1 for linear interpolation (good balance of quality and speed)
+		resampled = zoom(volume, zoom_factors, order=1, mode='nearest')
+		
+		logger.debug(f'Resampled fMRI from {original_shape} to {resampled.shape}')
+		return resampled.astype(np.float32)
+		
+	except ImportError:
+		logger.warning('scipy not available, using simple interpolation')
+		return simple_resample_3d(volume, target_shape)
+
+
+def simple_resample_3d(volume: np.ndarray, target_shape: tuple) -> np.ndarray:
+	"""Simple 3D resampling without scipy dependency.
+	
+	Args:
+		volume: 3D volume to resample
+		target_shape: Target shape (x, y, z)
+		
+	Returns:
+		Resampled volume
+	"""
+	original_shape = volume.shape
+	
+	# Create coordinate grids
+	x_coords = np.linspace(0, original_shape[0] - 1, target_shape[0])
+	y_coords = np.linspace(0, original_shape[1] - 1, target_shape[1])
+	z_coords = np.linspace(0, original_shape[2] - 1, target_shape[2])
+	
+	# Create meshgrid
+	X, Y, Z = np.meshgrid(x_coords, y_coords, z_coords, indexing='ij')
+	
+	# Interpolate using nearest neighbor (simple but effective)
+	resampled = np.zeros(target_shape, dtype=np.float32)
+	
+	for i in range(target_shape[0]):
+		for j in range(target_shape[1]):
+			for k in range(target_shape[2]):
+				# Find nearest neighbor
+				x_idx = int(round(X[i, j, k]))
+				y_idx = int(round(Y[i, j, k]))
+				z_idx = int(round(Z[i, j, k]))
+				
+				# Clamp indices to valid range
+				x_idx = max(0, min(x_idx, original_shape[0] - 1))
+				y_idx = max(0, min(y_idx, original_shape[1] - 1))
+				z_idx = max(0, min(z_idx, original_shape[2] - 1))
+				
+				resampled[i, j, k] = volume[x_idx, y_idx, z_idx]
+	
+	logger.debug(f'Simple resampled fMRI from {original_shape} to {resampled.shape}')
+	return resampled
+
+
+def process_file_pair(eeg_file: str, fmri_file: str, subj_id: str, file_idx: int, tr: float, dataset_name: str, fmri_dims: tuple = (64, 64, 32)) -> int:
+	"""Process a single EEG-fMRI file pair and save slices.
+	
+	Args:
+		eeg_file: Path to EEG file
+		fmri_file: Path to fMRI file
+		subj_id: Subject ID (e.g., 'sub-03')
+		file_idx: File pair index
+		tr: TR duration in seconds
+		dataset_name: Dataset name for file naming
+		fmri_dims: Target fMRI dimensions (x, y, z)
+		
+	Returns:
+		Number of slice pairs saved
+	"""
+	# attempt to read raw channel names once and keep them for saving
+	stored_ch_names = None
+	try:
+		raw_tmp = mne.io.read_raw_eeglab(eeg_file, preload=False, verbose='ERROR')
+		stored_ch_names = list(raw_tmp.ch_names) if hasattr(raw_tmp, 'ch_names') else None
+		logger.info(f'Loaded channel names for {eeg_file}: {len(stored_ch_names) if stored_ch_names else 0} channels')
+	except Exception as e:
+		logger.error(f'Failed to load channel names from {eeg_file}: {e}')
+		stored_ch_names = None
+
+	eeg_gen = slice_eeg_by_tr(eeg_file, tr)
+	fmri_gen = slice_fmri_by_tr(fmri_file, fmri_dims)
+
+	# Save slices for this pair; slice_idx is the index within this file pair
+	saved = 0
+	for slice_idx, (eeg_slice, fmri_vol) in enumerate(zip(eeg_gen, fmri_gen)):
+		# reorder and pad/truncate channels to STANDARD_CHANNELS
+		# eeg_slice from mne.get_data has shape (n_channels, n_times)
+		orig = np.array(eeg_slice)
+		if orig.ndim != 2:
+			# unexpected shape, try to coerce
+			orig = orig.reshape(orig.shape[0], -1)
+		
+		# Use stored channel names if available, otherwise create generic names
+		orig_chs = stored_ch_names if stored_ch_names is not None else [f'CH{i+1}' for i in range(orig.shape[0])]
+		
+		# Ensure we have the right number of channel names
+		if len(orig_chs) != orig.shape[0]:
+			logger.warning(f'Channel name count ({len(orig_chs)}) != data shape ({orig.shape[0]}), using generic names')
+			orig_chs = [f'CH{i+1}' for i in range(orig.shape[0])]
+		
+		# build output array of shape (len(STANDARD_CHANNELS), time)
+		time_len = orig.shape[1]
+		out_arr = np.full((len(STANDARD_CHANNELS), time_len), 0.0, dtype=np.float32)
+		
+		# map existing channels to positions
+		name_to_idx = {n: i for i, n in enumerate(orig_chs)}
+		matched_channels = 0
+		for out_i, ch in enumerate(STANDARD_CHANNELS):
+			if ch in name_to_idx:
+				in_idx = name_to_idx[ch]
+				# copy data
+				out_arr[out_i, :] = orig[in_idx, :]
+				matched_channels += 1
+		
+		logger.debug(f'Matched {matched_channels}/{len(STANDARD_CHANNELS)} standard channels for slice {slice_idx}')
+		
+		# prepare filenames with new naming pattern
+		# Format: [dataset_name]_sub-[subject_id]_[group_m]_[slice_n].npz/.npy
+		subject_num = subj_id.split('-')[1] if '-' in subj_id else subj_id
+		eeg_fname = f"{dataset_name}_sub-{subject_num}_{file_idx}_{slice_idx}.npz"
+		fmri_fname = f"{dataset_name}_sub-{subject_num}_{file_idx}_{slice_idx}.npy"
+		eeg_out = os.path.join(PROCESSED_EEG_DIR, eeg_fname)
+		fmri_out = os.path.join(PROCESSED_FMRI_DIR, fmri_fname)
+		
+		try:
+			# save EEG slice as .npz containing reordered/padded data and standard ch_names
+			# out_arr is (64, time) following STANDARD_CHANNELS order
+			# Save complete 64-channel standardized data
+			np.savez(eeg_out, data=out_arr, ch_names=np.array(STANDARD_CHANNELS, dtype=object))
+			np.save(fmri_out, fmri_vol)
+			saved += 1
+		except Exception as e:
+			logger.error(f'Failed to save slices for {subj_id} file#{file_idx} slice#{slice_idx}: {e}')
+
+	return saved
 
 
 # ------------------------- Main processing --------------------------------
@@ -155,16 +323,26 @@ def slice_and_save() -> None:
 	"""Main function.
 
 	Workflow:
+	- Ask user for dataset name
 	- Load TR from `configs/config.yaml` (or default to 2.0s).
 	- Iterate over entries in `data/` that match `sub-` prefix.
 	- For each subject, find EEG (.set) and fMRI (.nii/.nii.gz) file(s).
 	- Slice EEG into TR-length segments and extract matching fMRI volumes.
-	- Save slices as .npy in `data/EEG/` and `data/fMRI/` with filenames
-	  `sub-<id>_slice-<idx>.npy`.
+	- Save slices with naming pattern: [dataset_name]_sub-[subject_id]_[group_m]_[slice_n].npz/.npy
 	"""
+	# Ask user for dataset name
+	dataset_name = input("Please enter the dataset name: ").strip()
+	if not dataset_name:
+		dataset_name = "dataset"
+		logger.warning("No dataset name provided, using default: 'dataset'")
+	
+	logger.info(f'Dataset name: {dataset_name}')
+	
 	cfg = load_config()
 	tr = float(cfg.get('TR', 2.0))
+	fmri_dims = tuple(cfg.get('fmri_dims', [64, 64, 32]))
 	logger.info(f'Using TR={tr}s for slicing')
+	logger.info(f'Using fMRI dimensions: {fmri_dims}')
 
 	# Discover subject folders inside RAW_DATA_DIR
 	# Prefer reading subjects via pybids; fallback to filesystem scanning
@@ -237,53 +415,10 @@ def slice_and_save() -> None:
 			fmri_file = fmri_files[file_idx]
 			logger.info(f'Pair #{file_idx} for {subj_id}: EEG={eeg_file}, fMRI={fmri_file}')
 
-			# attempt to read raw channel names once and keep them for saving
-			stored_ch_names = None
-			try:
-				raw_tmp = mne.io.read_raw_eeglab(eeg_file, preload=False, verbose='ERROR')
-				stored_ch_names = list(raw_tmp.ch_names) if hasattr(raw_tmp, 'ch_names') else None
-			except Exception:
-				stored_ch_names = None
-
-			eeg_gen = slice_eeg_by_tr(eeg_file, tr)
-			fmri_gen = slice_fmri_by_tr(fmri_file)
-
-			# Save slices for this pair; slice_idx is the index within this file pair
-			saved = 0
-			for slice_idx, (eeg_slice, fmri_vol) in enumerate(zip(eeg_gen, fmri_gen)):
-				# reorder and pad/truncate channels to STANDARD_CHANNELS
-				# eeg_slice from mne.get_data has shape (n_channels, n_times)
-				orig = np.array(eeg_slice)
-				if orig.ndim != 2:
-					# unexpected shape, try to coerce
-					orig = orig.reshape(orig.shape[0], -1)
-				orig_chs = stored_ch_names if stored_ch_names is not None else []
-				# build output array of shape (len(STANDARD_CHANNELS), time)
-				time_len = orig.shape[1]
-				out_arr = np.full((len(STANDARD_CHANNELS), time_len), np.nan, dtype=np.float32)
-				# map existing channels to positions
-				name_to_idx = {n: i for i, n in enumerate(orig_chs)}
-				for out_i, ch in enumerate(STANDARD_CHANNELS):
-					if ch in name_to_idx:
-						in_idx = name_to_idx[ch]
-						# copy data
-						out_arr[out_i, :] = orig[in_idx, :]
-				# prepare filenames
-				eeg_fname = f"{subj_id}_slice-{file_idx}-{slice_idx}.npz"  # store numpy archive with data + ch_names
-				fmri_fname = f"{subj_id}_slice-{file_idx}-{slice_idx}.npy"
-				eeg_out = os.path.join(PROCESSED_EEG_DIR, eeg_fname)
-				fmri_out = os.path.join(PROCESSED_FMRI_DIR, fmri_fname)
-				try:
-					# save EEG slice as .npz containing reordered/padded data and standard ch_names
-					# out_arr is (64, time) following STANDARD_CHANNELS order
-					np.savez(eeg_out, data=out_arr, ch_names=np.array(STANDARD_CHANNELS, dtype=object))
-					np.save(fmri_out, fmri_vol)
-					saved += 1
-				except Exception as e:
-					logger.error(f'Failed to save slices for {subj_id} file#{file_idx} slice#{slice_idx}: {e}')
-
-			logger.info(f'Finished pair #{file_idx} for {subj_id}: saved {saved} slice pairs')
+			# Process this file pair
+			saved = process_file_pair(eeg_file, fmri_file, subj_id, file_idx, tr, dataset_name, fmri_dims)
 			total_saved += saved
+			logger.info(f'Finished pair #{file_idx} for {subj_id}: saved {saved} slice pairs')
 
 		logger.info(f'Finished subject {subj_id}: saved {total_saved} slice pairs across {n_pairs} file pairs')
 

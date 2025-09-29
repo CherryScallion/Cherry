@@ -6,21 +6,75 @@ data:
   test_ratio: 0.1
 
 model:
+  # EEG parameters
   TR: 1.2
   eeg_channels: 64
   target_sfreq: 500
-  fmri_dims: [64, 64, 64]
-  hidden_dim: 256
+  
+  # fMRI parameters
+  fmri_dims: [64, 64, 32]
+  fmri_channels: 64
+  
+  # Model architecture
+  hidden_dim: 64
   num_heads: 8
   dropout: 0.1
+  
+  # Channel compressor settings
+  use_channel_compressor: true
+  compressor_target_shape: [128, 8, 8]
+  
+  # UNet settings
+  unet_in_channels: 64
+  unet_out_channels: 30
+  unet_layers_per_block: 2
+  unet_block_out_channels: [128, 256, 512, 512]
+  unet_down_block_types: ["DownBlock2D", "DownBlock2D", "DownBlock2D", "DownBlock2D"]
+  unet_up_block_types: ["UpBlock2D", "UpBlock2D", "UpBlock2D", "UpBlock2D"]
+  
+  # Attention settings
+  cross_attention_dim: 64
+  attention_head_dim: 64
+  use_linear_projection: false
+  
+  # Bottleneck injection
+  enable_bottleneck_injection: true
+  bottleneck_dim: 128
 
 training:
-  batch_size: 32
-  learning_rate: 0.001
-  num_epochs: 100
+  # Basic training parameters
+  batch_size: 1
+  learning_rate: 0.0001
+  num_epochs: 10
   early_stopping_patience: 10
-  device: "cuda"
+  max_samples: null  # null means use all samples
+  
+  # Loss function weights
+  lambda1: 0.5  # SSIM loss weight
+  lambda2: 0.5  # MSE loss weight
+  
+  # Data loading
+  num_workers: 0
+  pin_memory: true
+  
+  # Device settings
+  device: "cuda"  # "cuda" or "cpu"
+  
+  # Optimizer settings
+  optimizer: "AdamW"
+  weight_decay: 0.01
+  betas: [0.9, 0.999]
+  
+  # Learning rate scheduler
+  use_scheduler: false
+  scheduler_type: "CosineAnnealingLR"
+  scheduler_params:
+    T_max: 100
+    eta_min: 0.00001
 
 paths:
-  checkpoints: "checkpoints"
+  checkpoints: "pre"
   logs: "logs"
+  data_dir: "data"
+  eeg_dir: "data/EEG"
+  fmri_dir: "data/fMRI"
