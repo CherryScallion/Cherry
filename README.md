@@ -1,3 +1,5 @@
+<img width="272" height="272" alt="pd2_2" src="https://github.com/user-attachments/assets/027e2d76-e16c-4e16-893b-0f546ceeeb77" />
+
 # EEG-fMRI Fusion Model
 
 A deep learning model for multimodal fusion of EEG and fMRI data.
@@ -32,4 +34,5 @@ python src/preprocessor/eeg_preprocessor.py
 
 # Train model
 python src/run.py
+
 ```
