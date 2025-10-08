@@ -6,21 +6,128 @@ data:
   test_ratio: 0.1
 
 model:
+  # EEG parameters
   TR: 1.2
   eeg_channels: 64
   target_sfreq: 500
-  fmri_dims: [64, 64, 64]
-  hidden_dim: 256
+  standard_channels: [
+    'Fp1', 'Fpz', 'Fp2', 'AF3', 'AF4', 'F7', 'F5', 'F3', 'F1', 'Fz',
+    'F2', 'F4', 'F6', 'F8', 'FC5', 'FC3', 'FC1', 'FCz', 'FC2', 'FC4',
+    'FC6', 'T7', 'C5', 'C3', 'C1', 'Cz', 'C2', 'C4', 'C6', 'T8',
+    'CP5', 'CP3', 'CP1', 'CPz', 'CP2', 'CP4', 'CP6', 'P7', 'P5', 'P3',
+    'P1', 'Pz', 'P2', 'P4', 'P6', 'P8', 'PO7', 'PO3', 'POz', 'PO4',
+    'PO8', 'O1', 'Oz', 'O2', 'AF7', 'AF8', 'FT7', 'FT8', 'TP7', 'TP8',
+    'P9', 'P10', 'M1', 'M2'
+  ]
+
+  
+  # fMRI parameters
+  fmri_dims: [64, 64, 32]
+  fmri_channels: 30
+  
+  # Model architecture
+  hidden_dim: 64
   num_heads: 8
   dropout: 0.1
+  
+  # Branch-specific settings
+  time_branch:
+    n_layers: 2
+    n_heads: 4
+  
+  channel_branch:
+    n_heads: 4
+  
+  frequency_branch:
+    n_layers: 3
+  
+  # Channel attention settings
+  channel_attention:
+    emb_dim: 64
+    n_heads: 4
+    t_pool: 64
+    ffn_expansion: 4
+  
+  # Branch fusion settings
+  branch_fusion:
+    num_heads: 8
+    spatial_dim: 64  # H and W for 2D feature map
+  
+  # Channel compressor settings
+  use_channel_compressor: true
+  compressor_target_shape: [128, 8, 8]
+  
+  # UNet settings
+  unet_in_channels: 64
+  unet_out_channels: 30
+  unet_layers_per_block: 2
+  unet_block_out_channels: [128, 256, 512, 512]
+  unet_down_block_types: ["DownBlock2D", "DownBlock2D", "DownBlock2D", "DownBlock2D"]
+  unet_up_block_types: ["UpBlock2D", "UpBlock2D", "UpBlock2D", "UpBlock2D"]
+  unet_sample_size: 64
+  unet_internal_channels: 256
+  
+  # Attention settings
+  cross_attention_dim: 64
+  attention_head_dim: 64
+  use_linear_projection: false
+  
+  # Bottleneck injection
+  enable_bottleneck_injection: true
+  bottleneck_dim: 128
+  
+  # EEG preprocessing settings
+  eeg_preprocessing:
+    target_sfreq: 250
+    target_t_sec: 2.0
+    target_t_samples: 500
+    time_branch_samples: 250
+    stft_window_ms: 128
+    stft_hop_ms: 32
 
 training:
-  batch_size: 32
-  learning_rate: 0.001
-  num_epochs: 100
+  # Basic training parameters
+  batch_size: 16
+  learning_rate: 0.0002
+  num_epochs: 10
   early_stopping_patience: 10
-  device: "cuda"
+  max_samples: null  # null means use all samples
+  
+  # Training optimization settings
+  skip_epoch_validation: true    # Skip validation between epochs
+  final_validation_only: true    # Only validate at the end
+  save_frequency: 5              # Save model every 5 epochs
+  progress_update_frequency: 5   # Update progress every 5 batches
+  
+  # Loss function weights
+  lambda1: 0.5  # SSIM loss weight
+  lambda2: 0.5  # MSE loss weight
+  
+  # Data loading optimization
+  num_workers: 8  # Reduced from 8 to avoid CPU contention
+  pin_memory: true  # Enable memory pinning for faster GPU transfer
+  persistent_workers: true  # Keep workers alive between epochs
+  prefetch_factor: 2  # Prefetch batches to reduce waiting time
+  
+  # Device settings
+  device: "cuda"  # "cuda" or "cpu"
+  enable_torch_compile: true  # Enable torch.compile acceleration
+  
+  # Optimizer settings
+  optimizer: "AdamW"
+  weight_decay: 0.01
+  betas: [0.9, 0.999]
+  
+  # Learning rate scheduler - Enable learning rate scheduling
+  use_scheduler: true
+  scheduler_type: "CosineAnnealingLR"
+  scheduler_params:
+    T_max: 10
+    eta_min: 0.00001
 
 paths:
-  checkpoints: "checkpoints"
+  checkpoints: "pre"
   logs: "logs"
+  data_dir: "data"
+  eeg_dir: "data/EEG"
+  fmri_dir: "data/fMRI"

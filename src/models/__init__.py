@@ -1,20 +1,18 @@
 from .main_model import CherryFusionNet
-from .components.unet import TinyUNet, CompatibleUNetPipeline
+from .components.unet import CompatibleUNetPipeline
 from .components.branches import TimeBranch, ChannelBranch, FrequencyBranch, MultiBranchExtractor
-from .components.cross_attention import ChannelAttention, ConvFusion
-from .channel_compressor import ChannelCompressorLite
+from .components.cross_attention import BranchAttentionFusion
+# Removed channel_compressor import as it's no longer used
 
 __all__ = [
 	"CherryFusionNet",
-	"TinyUNet",
 	"CompatibleUNetPipeline",
 	"TimeBranch",
 	"ChannelBranch",
 	"FrequencyBranch",
 	"MultiBranchExtractor",
-	"ChannelAttention",
-	"ConvFusion",
-	"ChannelCompressorLite",
+	"BranchAttentionFusion",
+	# Removed ChannelCompressorLite as it's no longer used
 ]
 
 """
