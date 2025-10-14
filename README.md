@@ -2,7 +2,7 @@
 
 # EEG-fMRI Fusion Model
 
-A deep learning model for multimodal fusion of EEG and fMRI data.
+A deep learning model for multimodal fusion of EEG and fMRI data. This model is still in working.
 
 ## Project Structure
 
@@ -17,22 +17,4 @@ A deep learning model for multimodal fusion of EEG and fMRI data.
   - `training/`: Training scripts
 
 - `configs/`: Configuration files
-- `notebooks/`: Jupyter notebooks for experiments
 
-## Setup
-
-1. Install dependencies
-2. Configure data paths in `configs/config.yaml`
-3. Run preprocessing
-4. Start training
-
-## Usage
-
-```bash
-# Preprocess data
-python src/preprocessor/eeg_preprocessor.py
-
-# Train model
-python src/run.py
-
-```
