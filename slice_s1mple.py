@@ -139,7 +139,11 @@ def find_all_data_files(data_dir):
     edf_pattern = os.path.join(data_dir, "**", "*.edf")
     edf_files = glob.glob(edf_pattern, recursive=True)
     
-    all_files = nifti_files + eeg_files + bdf_files + edf_files
+    # 搜索所有BrainVision文件（EEG）
+    vhdr_pattern = os.path.join(data_dir, "**", "*.vhdr")
+    vhdr_files = glob.glob(vhdr_pattern, recursive=True)
+    
+    all_files = nifti_files + eeg_files + bdf_files + edf_files + vhdr_files
     
     for file_path in all_files:
         if os.path.isfile(file_path):
@@ -149,20 +153,40 @@ def find_all_data_files(data_dir):
     logger.info(f"Found {len(eeg_files)} .set files")
     logger.info(f"Found {len(bdf_files)} .bdf files")
     logger.info(f"Found {len(edf_files)} .edf files")
+    logger.info(f"Found {len(vhdr_files)} BrainVision (.vhdr) files")
     logger.info(f"Total: {len(data_files)} data files")
     
     return sorted(data_files)
 
 def extract_slices_from_eeg(eeg_path, output_dir, tr, target_sfreq):
-    """从EEG文件中提取切片，与slice.py保持一致的通道标准化"""
+    """从EEG文件中提取切片，支持多种格式包括BrainVision"""
     try:
-        # 尝试使用mne加载EEG文件
+        # 检查文件格式并智能加载
         try:
             import mne
-            raw = mne.io.read_raw_eeglab(eeg_path, preload=True)
-            data = raw.get_data()  # shape: (n_channels, n_times)
+            file_ext = os.path.splitext(eeg_path)[1].lower()
             
             logger.info(f"Processing EEG file: {eeg_path}")
+            logger.info(f"Detected format: {file_ext}")
+            
+            # 根据文件扩展名选择加载方法
+            if file_ext == '.vhdr':
+                # BrainVision格式 (.vhdr/.dat/.vmark)
+                logger.info("Loading BrainVision format (.vhdr)")
+                raw = mne.io.read_raw_brainvision(eeg_path, preload=True)
+            elif file_ext == '.set':
+                # EEGLAB格式
+                logger.info("Loading EEGLAB format (.set)")
+                raw = mne.io.read_raw_eeglab(eeg_path, preload=True)
+            elif file_ext in ['.edf', '.bdf']:
+                # EDF/BDF格式
+                logger.info(f"Loading EDF/BDF format ({file_ext})")
+                raw = mne.io.read_raw_edf(eeg_path, preload=True)
+            else:
+                logger.warning(f"Unknown format {file_ext}, trying EEGLAB loader")
+                raw = mne.io.read_raw_eeglab(eeg_path, preload=True)
+            
+            data = raw.get_data()  # shape: (n_channels, n_times)
             logger.info(f"EEG data shape: {data.shape}")
             logger.info(f"Channels: {raw.info['nchan']}, Samples: {raw.info['nchan']}")
             
@@ -376,8 +400,8 @@ def process_all_files():
         # 根据文件扩展名判断类型
         file_ext = os.path.splitext(file_path)[1].lower()
         
-        if file_ext in ['.set', '.bdf', '.edf']:
-            # EEG文件
+        if file_ext in ['.set', '.bdf', '.edf', '.vhdr']:
+            # EEG文件（包括BrainVision格式）
             slice_count = extract_slices_from_eeg(file_path, eeg_dir, tr, target_sfreq)
             total_eeg_slices += slice_count
         elif file_ext == '.gz' and file_path.endswith('.nii.gz'):
