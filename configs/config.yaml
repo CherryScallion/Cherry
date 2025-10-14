@@ -7,7 +7,9 @@ data:
 
 model:
   # EEG parameters
-  TR: 1.2
+  TR: 2.16
+  # Alignment compensation: trim EEG first K slices and fMRI last K volumes
+  alignef_num: 2
   eeg_channels: 64
   target_sfreq: 500
   standard_channels: [
@@ -88,8 +90,8 @@ model:
 training:
   # Basic training parameters
   batch_size: 16
-  learning_rate: 0.0002
-  num_epochs: 10
+  learning_rate: 0.0001
+  num_epochs: 50
   early_stopping_patience: 10
   max_samples: null  # null means use all samples
   
