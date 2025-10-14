@@ -2,7 +2,7 @@
 
 # EEG-fMRI Fusion Model
 
-A deep learning model for multimodal fusion of EEG and fMRI data. This model is still in working.
+A deep learning model for multimodal fusion of electroencephalogram (EEG) and functional magnetic resonance imaging (fMRI) data. This model is still under development.
 
 ## Project Structure
 
@@ -17,4 +17,5 @@ A deep learning model for multimodal fusion of EEG and fMRI data. This model is 
   - `training/`: Training scripts
 
 - `configs/`: Configuration files
+
 
