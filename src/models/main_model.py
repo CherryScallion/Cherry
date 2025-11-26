@@ -28,56 +28,62 @@ from .components.branches import MultiBranchExtractor
 
 class CherryFusionNet(nn.Module):
     """
-    Top-level model: branches -> BranchAttentionFusion -> UNet decoder to fMRI.
-    Removed ChannelCompressorLite to avoid redundant channel processing.
+    Top-level model with optional multi-branch feature extraction.
+    When `use_branches` is False, the model reduces to freq_map -> UNet only.
     """
     def __init__(self, c_channels: int = None, hidden_dim: int = 64, fmri_channels: int = 30, 
                  config: dict = None):
         super().__init__()
         
-        # Load config with defaults
-        if config is None:
-            config = {}
-        
+        config = config or {}
         model_config = config.get('model', {})
         branch_config = model_config.get('branch_fusion', {})
         eeg_prep_config = model_config.get('eeg_preprocessing', {})
         
-        # Determine channel count from standard channels if not provided
+        standard_channels = load_standard_channels() or []
         if c_channels is None:
-            standard_channels = load_standard_channels()
             self.c_channels = len(standard_channels) if standard_channels else 64
         else:
             self.c_channels = c_channels
         
         self.hidden_dim = hidden_dim
+        self.use_branches = model_config.get('use_branches', True)
+        self.use_branch_attention = model_config.get('use_branch_attention', True)
+        self.enable_bottleneck = model_config.get('enable_bottleneck_injection', True)
         
-        # Extract parameters with defaults
         fusion_num_heads = branch_config.get('num_heads', 8)
-        time_len = eeg_prep_config.get('target_t_samples', 500)
+        freq_map_channels = model_config.get('freq_map_channels', self.c_channels)
+        bottleneck_dim = model_config.get('bottleneck_dim', hidden_dim)
         
-        self.extractor = MultiBranchExtractor(c_channels=self.c_channels, hidden_dim=hidden_dim, config=config)
-        self.fusion = cross_attention.BranchAttentionFusion(hidden_dim=hidden_dim, num_heads=fusion_num_heads)
+        if self.use_branches:
+            self.extractor = MultiBranchExtractor(c_channels=self.c_channels, hidden_dim=hidden_dim, config=config)
+        else:
+            self.extractor = None
         
-        # UNet pipeline with bottleneck injection for BranchAttentionFusion output
+        if self.use_branches and self.use_branch_attention:
+            self.fusion = cross_attention.BranchAttentionFusion(hidden_dim=hidden_dim, num_heads=fusion_num_heads)
+        else:
+            self.fusion = None
+        
         self.decoder = unet.ManualUNetPipeline(
-            freq_map_channels=64,  # Assuming frequency map has 64 channels
+            freq_map_channels=freq_map_channels,
             fmri_out_channels=fmri_channels,
-            enable_bottleneck_injection=False,  # Disabled to debug nan issue
-            bottleneck_dim=hidden_dim
+            enable_bottleneck_injection=self.enable_bottleneck and self.fusion is not None,
+            bottleneck_dim=bottleneck_dim,
+            hidden_dim=hidden_dim
         )
 
     def forward(self, time_x: torch.Tensor, chan_x: torch.Tensor, freq_x: torch.Tensor, freq_map: torch.Tensor) -> torch.Tensor:
-        # 1. 分支特征提取 - 使用正确的freq_x (1D频率数据)
-        branch_feats = self.extractor(chan_x, time_x, freq_x)  # {'chan': ..., 'time': ..., 'freq': ...}
+        branch_feats = None
+        fused_features = None
         
-        # 2. 跨分支融合 - 输出用于瓶颈层注入
-        fused_features = self.fusion(branch_feats)  # (B, hidden_dim, H, W)
+        if self.use_branches and self.extractor is not None:
+            branch_feats = self.extractor(chan_x, time_x, freq_x)
         
-        # 3. UNet处理 - 正确的架构：
-        #    - frequency_map作为UNet Pipeline的输入
-        #    - BranchAttentionFusion的输出在瓶颈层注入
-        out = self.decoder(freq_map, branch_feats)
+        if self.use_branch_attention and self.fusion is not None and branch_feats is not None:
+            fused_features = self.fusion(branch_feats)
+        
+        out = self.decoder(freq_map, branch_feats, fused_features=fused_features)
         return out
 
 
@@ -86,10 +92,8 @@ def smoke_forward():
     B, C = 1, 64
     time_x = torch.randn(B, C, 250)
     chan_x = torch.randn(B, C, 500)
-    freq_x = torch.randn(B, C, 500)  # 修正: 使用1D频率数据
-    freq_map = torch.randn(B, C, 32, 16)  # 新增: 2D频谱图
-    
-    # Test simplified model without ChannelCompressorLite
+    freq_x = torch.randn(B, C, 500)
+    freq_map = torch.randn(B, C, 32, 16)
     model = CherryFusionNet(
         c_channels=C, 
         hidden_dim=64, 
@@ -97,7 +101,7 @@ def smoke_forward():
     )
     model.eval()
     with torch.no_grad():
-        y = model(time_x, chan_x, freq_x, freq_map)  # 新增freq_map参数
+        y = model(time_x, chan_x, freq_x, freq_map)
     return y
 
 

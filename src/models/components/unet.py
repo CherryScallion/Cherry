@@ -412,6 +412,7 @@ class ManualUNetPipeline(nn.Module):
         self.enable_bottleneck_injection = enable_bottleneck_injection
         self.bottleneck_dim = bottleneck_dim
         self.hidden_dim = hidden_dim
+        self._bottleneck_spatial = 16  # ManualUNetWithBottleneckAccess downsamples to 16x16
         
         # Pre-adapter: adapt frequency map channels to UNet input
         self.pre_adapter = nn.Conv2d(freq_map_channels, 256, kernel_size=1)
@@ -424,6 +425,9 @@ class ManualUNetPipeline(nn.Module):
         )
         
         # Bottleneck injection modules
+        self.fused_adapter = None
+        self.branch_injection = None
+        self.freq_injection = None
         if enable_bottleneck_injection:
             from .cross_attention import BottleneckCrossAttention, BottleneckFrequencyFusion
             
@@ -436,9 +440,14 @@ class ManualUNetPipeline(nn.Module):
             
             self.freq_injection = BottleneckFrequencyFusion(
                 bottleneck_dim=bottleneck_dim,
-                freq_dim=hidden_dim,
+                freq_dim=freq_map_channels,
                 num_heads=8,
                 dropout=0.1
+            )
+            self.fused_adapter = nn.Sequential(
+                nn.AdaptiveAvgPool2d((self._bottleneck_spatial, self._bottleneck_spatial)),
+                nn.Conv2d(hidden_dim, bottleneck_dim, kernel_size=1),
+                nn.SiLU()
             )
         
         # fMRI decoder
@@ -446,7 +455,8 @@ class ManualUNetPipeline(nn.Module):
 
     def forward(self, 
                 frequency_map: torch.Tensor,
-                branch_feats: Dict[str, torch.Tensor] = None) -> torch.Tensor:
+                branch_feats: Dict[str, torch.Tensor] = None,
+                fused_features: torch.Tensor = None) -> torch.Tensor:
         """
         Forward pass with correct architecture:
         - frequency_map as UNet Pipeline input
@@ -455,6 +465,7 @@ class ManualUNetPipeline(nn.Module):
         Args:
             frequency_map: (B, C, F, T) - frequency spectrogram as UNet input
             branch_feats: Dict with 'chan', 'time', 'freq' keys containing branch features
+            fused_features: (B, hidden_dim, H, W) - fused 2D features from BranchAttentionFusion
             
         Returns:
             torch.Tensor: (B, fmri_out_channels, H, W) - generated fMRI
@@ -476,11 +487,24 @@ class ManualUNetPipeline(nn.Module):
             if not self.enable_bottleneck_injection:
                 return bottleneck_feat
             
-            # Inject branch features (output from BranchAttentionFusion)
-            if branch_feats is not None:
-                bottleneck_feat = self.branch_injection(bottleneck_feat, branch_feats)
+            enhanced = bottleneck_feat
             
-            return bottleneck_feat
+            # Inject fused 2D features (BranchAttentionFusion output) after projecting to bottleneck
+            if fused_features is not None and self.fused_adapter is not None:
+                fused_down = self.fused_adapter(fused_features)
+                if fused_down.shape[-2:] != enhanced.shape[-2:]:
+                    fused_down = F.interpolate(fused_down, size=enhanced.shape[-2:], mode='bilinear', align_corners=False)
+                enhanced = enhanced + fused_down
+            
+            # Inject branch features (dictionary of 1D features)
+            if branch_feats is not None and self.branch_injection is not None:
+                enhanced = self.branch_injection(enhanced, branch_feats)
+            
+            # Inject raw frequency map context via cross-attention for stability
+            if self.freq_injection is not None:
+                enhanced = self.freq_injection(enhanced, frequency_map)
+            
+            return enhanced
         
         # Manual UNet processing with bottleneck injection
         x = self.unet(x, bottleneck_injection_fn=bottleneck_injection_fn)  # (B, 256, H, W)
@@ -529,15 +553,16 @@ if __name__ == "__main__":
     
     # Test manual UNet pipeline
     pipeline = ManualUNetPipeline(
-        fused_in_channels=64,
+        freq_map_channels=C,
         fmri_out_channels=30,
         enable_bottleneck_injection=True,
-        bottleneck_dim=64
+        bottleneck_dim=64,
+        hidden_dim=64
     )
     
     # Forward pass
     with torch.no_grad():
-        output = pipeline(fused_2d, freq_map)
+        output = pipeline(freq_map, branch_feats=None, fused_features=fused_2d)
         print(f"Output shape: {output.shape}")
     
     # Parameter count

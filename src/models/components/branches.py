@@ -32,12 +32,14 @@ class TimeBranch(nn.Module):
 		self.relu = nn.ReLU(inplace=True)
 
 		# Lightweight transformer encoder
+		# [CRITICAL FIX] use Pre-LN transformer to improve stability under mixed-precision
 		encoder_layer = nn.TransformerEncoderLayer(
 			d_model=hidden_dim, 
 			nhead=n_heads, 
 			dim_feedforward=hidden_dim*2,  # Reduced from hidden_dim*4
 			dropout=dropout, 
-			activation='relu'
+			activation='relu',
+			norm_first=True
 		)
 		self.transformer = nn.TransformerEncoder(encoder_layer, num_layers=n_layers)
 
@@ -260,6 +262,6 @@ if __name__ == '__main__':
 	m = MultiBranchExtractor(c_channels=C, hidden_dim=64)
 	out = m(chan, time, freq)
 	for k, v in out.items():
-		print(f"{k}: {v.shape}")
+		print(f"{k}: {v.shape}")  # Test output
 
 

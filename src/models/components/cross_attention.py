@@ -9,18 +9,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 import math
 import warnings
-class BranchAttentionFusion(nn.Module):
-    """
-    Attention-based fusion module for three branch features.
-    
-    Input expects a dict with keys 'chan', 'time', 'freq' where:
-    - chan: (B, D, T1) - Channel branch features
-    - time: (B, D, T2) - Time branch features  
-    - freq: (B, D, F, T3) - Frequency branch features
-    
-    The module uses multi-head attention to learn cross-branch relationships
-    and outputs fused features ready for UNet processing.
-    """
+
 class BranchAttentionFusion(nn.Module):
     """
     Attention-based fusion module for three branch features.

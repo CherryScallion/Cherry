@@ -9,7 +9,7 @@ import glob
 import argparse
 import yaml
 
-# Add src to pathn
+# Add src to path
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), 'src'))
 
 from src.utils.data_loader import find_slice_files
@@ -59,32 +59,45 @@ FMRI_CHANNELS = CONFIG['model']['fmri_channels']
 # =============================================================================
 
 def get_data_files():
-    """Get EEG and fMRI file lists."""
+    """Get EEG and fMRI file lists.
+    
+    Supports both:
+    - NPZ/NPY format: individual slice files in data/EEG/ and data/fMRI/
+    - H5 format: subject-level files in H5/ directory
+    """
     # Get the directory where this script is located
     script_dir = os.path.dirname(os.path.abspath(__file__))
+    h5_dir = os.path.join(script_dir, "H5")
     eeg_dir = os.path.join(script_dir, "data", "EEG")
     fmri_dir = os.path.join(script_dir, "data", "fMRI")
     
-    print(f"Debug: Checking directories...")
-    print(f"Current working directory: {os.getcwd()}")
+    # First try H5 directory (preferred format)
+    if os.path.exists(h5_dir):
+        print(f"Found H5 directory: {h5_dir}")
+        h5_files = sorted(glob.glob(os.path.join(h5_dir, "*.h5")))
+        if h5_files:
+            print(f"Found {len(h5_files)} H5 files")
+            print(f"First 3 H5 files:")
+            for i, f in enumerate(h5_files[:3]):
+                print(f"  {i+1}. {f}")
+            # For H5 files, EEG and fMRI are in the same file
+            return h5_files, h5_files  # Return same list for both (Dataset will handle it)
+    
+    # Fallback to NPZ/NPY format
+    print(f"Checking NPZ/NPY directories...")
     print(f"EEG dir: {eeg_dir}")
-    print(f"EEG dir absolute: {os.path.abspath(eeg_dir)}")
-    print(f"EEG dir exists: {os.path.exists(eeg_dir)}")
+    print(f"fMRI dir: {fmri_dir}")
     
     if not os.path.exists(eeg_dir):
         print(f"EEG directory not found: {eeg_dir}")
         return [], []
-    
-    print(f"fMRI dir: {fmri_dir}")
-    print(f"fMRI dir absolute: {os.path.abspath(fmri_dir)}")
-    print(f"fMRI dir exists: {os.path.exists(fmri_dir)}")
     
     if not os.path.exists(fmri_dir):
         print(f"fMRI directory not found: {fmri_dir}")
         return [], []
     
     # Get EEG files
-    print(f"Debug: Calling find_slice_files...")
+    print(f"Calling find_slice_files...")
     eeg_files = find_slice_files(eeg_dir)
     print(f"Found {len(eeg_files)} EEG files")
     

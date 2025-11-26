@@ -79,8 +79,13 @@ class BalancedSSIM_MSELoss(nn.Module):
         if y_pred.ndim != 4:
             raise ValueError("Expected tensors with shape [B, C, H, W]")
 
+        # Sanitize inputs to avoid NaNs/Infs propagating through clamp/SSIM
+        y_pred = torch.nan_to_num(y_pred, nan=0.0, posinf=self.data_range if self.data_range is not None else 1e6, neginf=0.0)
+        y_true = torch.nan_to_num(y_true, nan=0.0, posinf=self.data_range if self.data_range is not None else 1e6, neginf=0.0)
+
         # Optionally clamp to valid data range to stabilize SSIM
         if self.data_range is not None:
+            # Clamp after sanitization; ensure we don't clamp to a degenerate range
             y_pred = y_pred.clamp(0.0, self.data_range)
             y_true = y_true.clamp(0.0, self.data_range)
 

@@ -1,5 +1,5 @@
 """
-Lightweight EEG preprocessor helpers used by the main model.
+EEG preprocessor helpers used by the main model.
 
 This module does NOT perform any file I/O. The caller (trainer / main_model)
 should load `.npz` files and pass the `data` arrays to these functions.
